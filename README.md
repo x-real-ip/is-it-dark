@@ -1,177 +1,114 @@
 # 🌓 is-it-dark
 
-- [🌓 is-it-dark](#-is-it-dark)
-  - [Features](#features)
-  - [Requirements](#requirements)
-  - [Setup](#setup)
-    - [Local Python Setup](#local-python-setup)
-    - [Podman or Docker](#podman-or-docker)
-    - [Kubernetes](#kubernetes)
-  - [Configuration via `config.yaml`](#configuration-via-configyaml)
-    - [Example `config.yaml`:](#example-configyaml)
-  - [API Usage](#api-usage)
-    - [Image Analysis Request (POST)](#image-analysis-request-post)
-      - [Example Request](#example-request)
-      - [Example API Response](#example-api-response)
+A small API that looks at an image (an upload or a URL) and tells:
 
-A lightweight API that analyzes images from URLs to determine:
+- **Brightness**: the average brightness (0–255) and a category: `dark`, `medium` or `bright`.
+- **Infrared**: whether the image is likely an infrared (grayscale) camera image.
 
-- **Brightness**: Calculates average brightness and categorizes it as `dark`,
-  `medium`, or `bright`.
-- **Infrared Detection**: Identifies if the image is likely captured in infrared
-  (grayscale) mode.
+Handy for home automation, for example to check a camera snapshot before switching on a light.
 
-Ideal for smart home automation, camera monitoring, and ambient light detection.
+## Running it
 
----
-
-## Features
-
-- Accepts image URLs via POST requests.
-- Returns average brightness value and category.
-- Detects infrared mode based on color saturation.
-- Lightweight Flask API, Dockerized for deployment.
-- Kubernetes-ready.
-
----
-
-## Requirements
-
-- Python 3.11+
-- Docker (optional)
-
----
-
-## Setup
-
-You can run the is-it-dark API in multiple ways:
-
----
-
-### Local Python Setup
+### Container
 
 ```bash
-git clone https://github.com/x-real-ip/is-it-dark.git
-cd is-it-dark
-pip install -r requirements.txt
-python app.py
+podman run -p 5000:5000 ghcr.io/x-real-ip/is-it-dark:latest
 ```
 
-### Podman or Docker
+Images are tagged `latest`, the commit sha and, for a release, its version (`v0.3.0` → `0.3.0`).
+The container runs as a non-root user and serves the app with gunicorn.
+
+With your own thresholds:
 
 ```bash
-docker run -p 5000:5000 ghcr.io/x-real-ip/is-it-dark:latest
+podman run -p 5000:5000 -v ./config.yaml:/app/config.yaml:ro ghcr.io/x-real-ip/is-it-dark:latest
 ```
 
-If you want to customize the config:
-
-```bash
-docker run -p 5000:5000 -v $(pwd)/config.yaml:/app/config.yaml:ro ghcr.io/x-real-ip/is-it-dark:latest
-```
-
-Podman or Docker compose:
+Compose:
 
 ```yaml
-version: "3.8"
-
 services:
   is-it-dark:
     image: ghcr.io/x-real-ip/is-it-dark:latest
-    container_name: is-it-dark
     ports:
       - "5000:5000"
     volumes:
-      - ./config.yaml:/app/config.yaml:ro # Optional: mount config file
+      - ./config.yaml:/app/config.yaml:ro # optional
     restart: unless-stopped
-```
-
-```bash
-docker-compose up -d
 ```
 
 ### Kubernetes
 
-This service is **Kubernetes-ready** a manifest yaml example can be found
-[here](https://github.com/x-real-ip/gitops/tree/main/manifests/is-it-dark)
+An example deployment is in [x-real-ip/gitops](https://github.com/x-real-ip/gitops/tree/main/manifests/is-it-dark).
+Use `GET /healthz` for the liveness and readiness probes.
 
-## Configuration via `config.yaml`
+### Locally
 
-You can manage brightness thresholds and infrared detection settings without
-editing code.
+Python 3.15:
 
-> **The config file must be located at:**  
-> `/app/config.yaml` inside the container (or relative to `app.py` when running
-> locally).
+```bash
+pip install -r requirements-dev.txt
+python src/app.py   # development server on port 5000
+pytest              # tests
+ruff check . && ruff format --check src tests
+```
 
-### Example `config.yaml`:
+## Configuration
+
+The config file is optional. Without it these defaults are used:
 
 ```yaml
 brightness_thresholds:
-  dark: 85
-  medium: 170
-  # Anything above 170 will be marked as "bright"
+  dark: 85 # below this: dark
+  medium: 170 # below this: medium, else bright
 
+# Below this average saturation (0-100) the image counts as infrared.
 infrared_threshold: 10
-# If the average saturation is below this threshold, the image will be considered infrared.
 ```
 
-## API Usage
+The file is read from `/app/config.yaml` in the container (next to `app.py` when running locally), or from the
+path in `CONFIG_PATH`. Values you leave out keep their default.
 
-Once the service is running, you can call the API to check if an image is dark
-or light, and to detect if it's infrared or color. In other words, it gives
-parameters to answer to the question, is it dark?
+## API
 
-### Image Analysis Request (POST)
+### `POST /analyze`
 
-Send a `POST` request with an image to get the **dark/light** and
-**infrared/color** result.
-
-#### Example Request
+Send the image as a multipart upload in the field `image`:
 
 ```bash
-curl -X POST "http://localhost:5000/analyze" \
-     -F "image=@path/to/your/image.jpg"
+curl -F "image=@snapshot.jpg" http://localhost:5000/analyze
 ```
+
+or a JSON body with an http(s) URL to download it from (5 s timeout):
 
 ```bash
-curl -X POST http://localhost:5000/analyze \
-  -H "Content-Type: application/json" \
-  -d '{"url":"https://example.com/black.jpg"}'
+curl -H "Content-Type: application/json" -d '{"url": "http://camera.local/snapshot.jpg"}' \
+  http://localhost:5000/analyze
 ```
 
-- Replace localhost:5000 with your server URL if running remotely.
-- The image=@path/to/your/image.jpg or url part sends the image for analysis.
-
-
-Example Request (Using Python's requests library):
-
-```python
-import requests
-
-url = "http://localhost:5000/analyze"
-files = {'image': open('path/to/your/image.jpg', 'rb')}
-response = requests.post(url, files=files)
-
-print(response.json())  # Returns the analysis result in JSON
-```
-
-#### Example API Response
-
-The response will be in JSON format with two fields: is_dark and infrared:
+Response:
 
 ```json
 {
   "brightness": 75.4,
-  "category": "medium",
+  "category": "dark",
   "is_infrared": false
 }
 ```
 
+- `brightness`: average brightness of the grayscale image, 0 (black) to 255 (white).
+- `category`: `dark`, `medium` or `bright`, from the thresholds above.
+- `is_infrared`: `true` when the average saturation is below `infrared_threshold`.
 
+Errors come back as `{"error": "..."}`:
 
-- brightness: The calculated brightness of the image (a float value,
-  representing the overall brightness level of the image).
-- category: dark, medium or bright based on the brightness
-  threshold.
-- is_infrared: true if the image is detected as infrared (based on the infrared
-  threshold).
+| Status | When |
+| ------ | ---- |
+| 400 | No image or URL, an unsupported content type or URL, not an image, or too many pixels (over 100 million) |
+| 413 | The image is larger than 10 MB |
+| 502 | The URL could not be downloaded |
+| 500 | Anything else (logged) |
+
+### `GET /healthz`
+
+Returns `{"status": "ok"}`.

@@ -1,0 +1,18 @@
+---
+# The python base image is watched by new-release-monitor.yaml, so Docker is left out here.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directories: ["/", "/src"]
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      python-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
