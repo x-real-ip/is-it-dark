@@ -3,6 +3,8 @@ name: Continuous integration
 
 on:
   push:
+    branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -11,15 +13,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  test:
+    name: Lint and test
+    runs-on: ubuntu-latest
+    container: python:3.15-slim
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install
+        run: pip install --no-cache-dir -r requirements-dev.txt
+
+      - name: Lint
+        run: |
+          ruff check .
+          ruff format --check src tests
+
+      - name: Test
+        run: pytest
+
+      - name: Version from release tag
+        id: version
+        if: github.ref_type == 'tag'
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
   build-and-push-image:
     name: Build and Push Image
-    uses: x-real-ip/github-actions/.github/workflows/build-and-push.yaml@v3
+    needs: test
+    uses: x-real-ip/github-actions/.github/workflows/build-and-push.yaml@v3.2
     with:
-      push: true
+      push: ${{ github.event_name != 'pull_request' }}
+      extra_tags: ${{ needs.test.outputs.version }}
 
   dispatch-update-manifest:
     name: Repository Dispatch to Update Manifest
-    needs: build-and-push-image
+    needs: [test, build-and-push-image]
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
       - name: Repository Dispatch
@@ -31,4 +61,4 @@ jobs:
           client-payload:
             '{"ref": "${{ github.ref }}", "repository": "${{
             github.repository}}", "registry": "ghcr.io", "sha": "${{ github.sha
-            }}"}'
+            }}", "tag": "${{ needs.test.outputs.version }}"}'
